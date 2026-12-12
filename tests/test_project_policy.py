@@ -279,43 +279,26 @@ def test_ci_reports_one_required_result_and_a_base_relative_audit() -> None:
                 assert options.get("cache") != "pip", path.name
 
 
-def test_pr_body_is_the_only_pull_request_target_write_boundary() -> None:
-    workflow_directory = ROOT / ".github/workflows"
-    documents = {
-        path.name: _workflow_document(path.name)
-        for path in sorted(workflow_directory.glob("*.yml"))
-    }
-    target_workflows = [
-        document
-        for document in documents.values()
-        if "pull_request_target" in document.get("on", {})
-    ]
-    assert len(target_workflows) == 1
-    workflow = target_workflows[0]
-    trigger = workflow["on"]["pull_request_target"]
-    assert trigger["branches"] == ["main"]
-    assert trigger["paths"] == ["CHANGELOG.md"]
+def test_no_workflow_bridges_pull_requests_to_a_write_token() -> None:
+    workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
+    assert workflows
+    for path in workflows:
+        document = _workflow_document(path.name)
+        triggers = document.get("on")
+        if isinstance(triggers, str):
+            events = {triggers}
+        else:
+            assert isinstance(triggers, (dict, list))
+            events = set(triggers)
+        assert not events & {"pull_request_target", "workflow_run"}, path.name
 
-    write_boundaries: list[dict[str, object]] = []
-    for document in documents.values():
         jobs = document.get("jobs")
         assert isinstance(jobs, dict)
         for job in jobs.values():
             assert isinstance(job, dict)
             permissions = job.get("permissions", {})
-            assert isinstance(permissions, dict)
-            if permissions.get("pull-requests") == "write":
-                write_boundaries.append(job)
-    assert len(write_boundaries) == 1
-    assert write_boundaries[0] in workflow["jobs"].values()
-
-    for step in _workflow_steps(workflow):
-        action = step.get("uses")
-        if not isinstance(action, str) or not action.startswith("actions/checkout@"):
-            continue
-        options = step.get("with")
-        assert isinstance(options, dict)
-        assert "ref" not in options
+            assert isinstance(permissions, dict), path.name
+            assert permissions.get("pull-requests") != "write", path.name
 
 
 def test_pages_builds_prs_but_deploys_only_trusted_main() -> None:

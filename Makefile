@@ -53,7 +53,6 @@ SOURCES := remote_ssh_mcp tests tools/container_payload.py \
 	tools/smoke_standalone.py \
 	tools/standalone_entry.py tools/verify_standalone.py \
 	.github/scripts/dependency_audit.py .github/scripts/license_policy.py \
-	.github/scripts/pr_body.py \
 	.github/scripts/version.py \
 	doc/site remote-ssh-mcp.py
 SHELL_FILES := remote-ssh-mcp containers/toolbox/entrypoint.sh \
@@ -171,7 +170,7 @@ type-check: dev-venv
 bandit: dev-venv
 	@$(DEV_PYTHON) -m bandit -q -c pyproject.toml -r \
 		remote_ssh_mcp remote-ssh-mcp.py tools/audit_docs_site.py \
-		doc/site/hooks.py .github/scripts/pr_body.py
+		doc/site/hooks.py
 
 test: dev-venv
 	@mkdir -p $(ARTIFACTS)

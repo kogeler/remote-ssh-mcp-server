@@ -21,13 +21,6 @@ rejects drift, duplicate or missing sections, malformed dates, and repository
 metadata mismatches. `make release-notes` renders the exact release body with
 a tag-stable link to this repository.
 
-When a pull request changes `CHANGELOG.md`, repository automation copies the
-newest level-two section containing a bullet entry into one managed block in
-the pull-request body. A populated `Unreleased` section is shown even though
-`.version` remains unchanged. Contributors may freely edit text outside the
-marker block; malformed or duplicate markers fail instead of replacing manual
-text.
-
 On every direct push to `main`, the release workflow determines publication
 need from exact external state rather than from changed paths. A complete
 published match is a no-op even when `main` and `Unreleased` have advanced: its
