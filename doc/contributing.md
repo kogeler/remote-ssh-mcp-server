@@ -32,9 +32,9 @@ rsync, and sudo programs rather than real identities or hosts.
 
 `make check` includes lint and format validation, strict mypy, Bandit, branch
 coverage, syntax and shell checks, network and container confinement,
-reproducible locks, minimum-Python compatibility, workflow validation, policy,
-and version checks. `make ci` additionally runs the reviewed online dependency
-audit.
+lock validity, minimum-Python compatibility, workflow validation, policy,
+and version checks. `make ci` additionally runs the strict online dependency
+audit of the complete locked graph.
 
 When changing startup, packaging, or dependencies, also run
 `make standalone smoke-standalone` on the current native architecture. CI runs
@@ -92,10 +92,11 @@ part of CI or another aggregate target.
 
 ## Dependencies And Documentation
 
-Direct pins belong in the matching `requirements*.in` file. The development,
-standalone, and documentation inputs extend `requirements.in`; the lint input
-is independent. Run `make lock` and review all five generated `.txt` locks
-after a direct dependency change. Do not hand-edit a lock or add a dependency
+Runtime requirements belong in `pyproject.toml` `project.dependencies` with a
+lower and an upper bound; development tools belong in the matching
+`dependency-groups` entry (`dev`, `lint`, `standalone`, or `docs`) with a
+lower bound. Run `make lock` and review the `uv.lock` diff after changing
+either. `uv.lock` is generated: never edit it by hand. Do not add a dependency
 when a small standard-library implementation suffices.
 
 Documentation is part of the same atomic change. Synchronize CLI options,
@@ -117,8 +118,8 @@ independently and against this consumer.
 Use an imperative subject and explain the need, security and cleanup effects,
 and exact validation. Third-party workflow actions remain pinned to full
 commit SHAs. The pull-request workflow has read-only contents permission.
-Dependency submission and release run only on trusted direct pushes to `main`;
-write access stays confined to the individual job that needs it.
+Release runs only on trusted direct pushes to `main`; write access stays
+confined to the individual job that needs it.
 
 Add release-worthy changes to the existing `## Unreleased` section in
 [`CHANGELOG.md`](../CHANGELOG.md). Keep `.version` unchanged in an ordinary
@@ -133,7 +134,8 @@ lines; edit the changelog source or write outside the managed block.
 
 Only deliberate release preparation advances `.version`: move the accumulated
 notes into one matching dated `CHANGELOG.md` section, retain the empty
-`## Unreleased` heading, and run `make version-sync`. Validate with
+`## Unreleased` heading, and run `make version-sync`, which also records the
+new project version in `uv.lock`. Validate with
 `make version-check` and render the exact release body with `make release-notes`.
 
 Do not report a vulnerability in a public issue. Use private vulnerability

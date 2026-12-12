@@ -1,8 +1,8 @@
-# Container images for project-aware checks and dependency resolution.
+# Container image for project-aware checks with the locked development group.
 #
 # Project source is not baked in. The work tree is streamed in as a tar on stdin
-# at run time; only the pinned development lock affects the check stage, so the
-# image can be cached by content.
+# at run time; only the development group of uv.lock affects the check stage,
+# so the image can be cached by content.
 #
 # The base image is pinned by digest so a run is reproducible and Dependabot can
 # propose the update explicitly. Never replace the digest with a tag.
@@ -17,35 +17,23 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
 # the host it maps to a subordinate id that owns nothing outside the container.
 RUN useradd --create-home --uid 1000 --shell /bin/bash box
 
-# The resolver stage exists only to regenerate and verify locks. Keeping it
-# separate breaks the circular dependency where a damaged development lock
-# would have to build successfully before it could be repaired.
-FROM base AS lock
+# The export stage turns the committed universal lock into the hashed
+# development requirement set. uv comes from its one hash-pinned owner file and
+# never reaches the check stage; reading the lock runs no package code.
+FROM base AS export
 
-# This is the one bootstrap environment that cannot be installed from a lock it
-# generates itself. Pin its complete wheel-only tree explicitly so rebuilding a
-# content-addressed tag at a later date cannot select different resolver code.
-RUN python -m pip install --quiet --only-binary=:all: \
-        pip==26.1.1 \
-        setuptools==84.0.0 \
-        pip-tools==7.5.3 \
-        build==1.5.0 \
-        click==8.4.2 \
-        packaging==26.3 \
-        pyproject-hooks==1.2.0 \
-        wheel==0.48.0
+COPY remote_ssh_mcp/tools/uv/requirements.txt /tmp/uv-requirements.txt
+RUN python -m pip install --quiet --require-hashes \
+        --only-binary=:all: --no-deps \
+        --requirement /tmp/uv-requirements.txt
+COPY remote_ssh_mcp/pyproject.toml remote_ssh_mcp/uv.lock /export/
+RUN uv export --quiet --project /export --frozen --no-default-groups \
+        --group dev --no-emit-project --format requirements.txt \
+        --output-file /export/requirements-dev.txt
 
-COPY remote_ssh_mcp/containers/toolbox/entrypoint.sh /usr/local/sbin/toolbox-entrypoint
-COPY remote_ssh_mcp/tools/container_payload.py /usr/local/libexec/container-payload
-RUN chmod 0755 /usr/local/sbin/toolbox-entrypoint \
-    /usr/local/libexec/container-payload
-
-USER box
-WORKDIR /work
-ENTRYPOINT ["/usr/local/sbin/toolbox-entrypoint"]
-
-# The check stage installs the hashed development lock, so every package it
-# carries is verified against a recorded digest before it is unpacked.
+# The check stage installs the hashed development group of uv.lock, so every
+# package it carries is verified against a recorded digest before it is
+# unpacked.
 FROM base AS dev
 
 # openssh-client and rsync are not used to reach anything: the process fakes in
@@ -66,7 +54,7 @@ RUN apt-get update \
         shellcheck \
     && rm -rf /var/lib/apt/lists/*
 
-COPY remote_ssh_mcp/requirements-dev.txt /tmp/requirements-dev.txt
+COPY --from=export /export/requirements-dev.txt /tmp/requirements-dev.txt
 RUN python -m pip install --quiet --require-hashes \
         --only-binary=:all: \
         --requirement /tmp/requirements-dev.txt \

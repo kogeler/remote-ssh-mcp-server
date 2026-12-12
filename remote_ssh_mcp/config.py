@@ -39,7 +39,7 @@ MIN_OUTPUT_BYTES = 1_024
 MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 MAX_TRANSFERS = 16
 MAX_SESSIONS = 32
-_RUNTIME_ROOT_MARKERS = (".version", "requirements.txt", "remote-ssh-mcp")
+_RUNTIME_ROOT_MARKERS = (".version", "uv.lock", "remote-ssh-mcp")
 
 
 def runtime_repository_root() -> Path:

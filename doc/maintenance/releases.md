@@ -15,7 +15,8 @@ to be retried without weakening progression.
 
 When a maintainer deliberately prepares a release, advance `.version`, move
 the accumulated notes into one matching dated section, retain the empty
-`## Unreleased` heading, and run `make version-sync`. `make version-check`
+`## Unreleased` heading, and run `make version-sync`, which mirrors the
+version into package metadata and records it in `uv.lock`. `make version-check`
 rejects drift, duplicate or missing sections, malformed dates, and repository
 metadata mismatches. `make release-notes` renders the exact release body with
 a tag-stable link to this repository.

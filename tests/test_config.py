@@ -45,7 +45,7 @@ def _runtime_project(tmp_path: Path) -> tuple[Path, Path]:
     prefix = root / machine.repository_venv_root() / "venv-runtime"
     prefix.mkdir(parents=True)
     (root / ".version").write_text(f"{config_module.__version__}\n", encoding="utf-8")
-    for name in ("requirements.txt", "remote-ssh-mcp"):
+    for name in ("uv.lock", "remote-ssh-mcp"):
         (root / name).write_text("marker\n", encoding="utf-8")
     return root, prefix
 
@@ -131,7 +131,7 @@ def test_runtime_root_rejects_unmarked_environment(
     invalid_marker: str,
 ) -> None:
     root, prefix = _runtime_project(tmp_path)
-    marker = root / "requirements.txt"
+    marker = root / "uv.lock"
     marker.unlink()
     if invalid_marker == "directory":
         marker.mkdir()

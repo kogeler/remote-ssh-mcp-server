@@ -101,8 +101,8 @@ def _fake_standalone(tmp_path: Path, architecture: str = "amd64") -> tuple[Path,
                 "pyinstaller": "6.22.2",
                 "source_date_epoch": EPOCH,
                 "source_sha256": source_digest(ROOT),
-                "standalone_lock_sha256": hashlib.sha256(
-                    (ROOT / "requirements-standalone.txt").read_bytes()
+                "lock_sha256": hashlib.sha256(
+                    (ROOT / "uv.lock").read_bytes()
                 ).hexdigest(),
             },
             sort_keys=True,

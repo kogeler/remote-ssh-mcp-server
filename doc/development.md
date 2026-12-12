@@ -42,7 +42,7 @@ as substitute roots.
 `make test` runs the ordinary parallel pytest suite with branch coverage.
 `make host-tests` runs the explicitly marked launcher cases. `make check`
 combines formatting, lint, strict typing, Bandit, tests, network and container
-confinement proofs, lock reproducibility, compatibility, policy, workflow,
+confinement proofs, lock validity, compatibility, policy, workflow,
 version, Python compilation, shell validation, and a network-free wheel/source
 archive build. The package gate installs the wheel into an isolated target and
 executes its declared `remote-ssh-mcp` entry point outside the source tree,
@@ -71,11 +71,12 @@ make no network requests. Use `make docs-serve` for a local preview; generated
 
 ## Published SSH Dependency
 
-The exact `ssh-wrapper` version pinned in `requirements.in` is resolved from
-PyPI and bound by SHA-256 in every runtime-derived lock: runtime, development,
-standalone, and documentation.
-Tests and the launcher import only that installed distribution and never add an
-alternate source directory to `PYTHONPATH`.
+`pyproject.toml` bounds the `ssh-wrapper` requirement; `uv.lock` pins its
+exact published PyPI version and binds its artifacts by SHA-256 for every
+environment that includes the runtime: runtime, development, and standalone.
+The runtime check, the launcher, and the live harness read that exact version
+from `uv.lock`. Tests and the launcher import only that installed distribution
+and never add an alternate source directory to `PYTHONPATH`.
 
 ## Tests
 

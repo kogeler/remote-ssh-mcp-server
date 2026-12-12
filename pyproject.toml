@@ -4,22 +4,47 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "remote-ssh-mcp"
-version = "0.3.0"
+version = "0.4.0"
 description = "Bounded remote-machine tools for MCP clients over keyed OpenSSH sessions"
 readme = "README.md"
 requires-python = ">=3.13,<3.15"
 license = "MIT"
 license-files = ["LICENSE"]
-dynamic = ["dependencies"]
+# Bounded runtime requirements; uv.lock pins and hashes the exact published graph.
+dependencies = [
+    "mcp>=2.3,<3",
+    "pydantic>=2.14.4,<3",
+    "ssh-wrapper>=0.1.1,<0.2",
+]
 
 [project.scripts]
 remote-ssh-mcp = "remote_ssh_mcp.cli:main"
 
+# Every Make environment selects exactly one group from the same universal lock.
+[dependency-groups]
+dev = [
+    "bandit[toml]>=1.9.4",
+    "build>=1.6.1",
+    "mypy>=2.4.1",
+    "packaging>=26.4",
+    "pip-audit>=2.10.1",
+    "pytest>=9.2",
+    "pytest-asyncio>=1.5",
+    "pytest-cov>=7.1",
+    "pytest-xdist>=3.9",
+    "pyyaml>=6.0.4",
+    "setuptools>=84.2.1",
+]
+lint = ["ruff>=0.17.7"]
+standalone = ["pyinstaller>=6.22.3"]
+docs = ["mkdocs-material>=9.8.2"]
+
+[tool.uv]
+required-version = ">=0.11"
+default-groups = []
+
 [tool.setuptools.packages.find]
 include = ["remote_ssh_mcp*"]
-
-[tool.setuptools.dynamic]
-dependencies = { file = ["requirements.in"] }
 
 [tool.mypy]
 files = ["remote_ssh_mcp", "remote-ssh-mcp.py"]

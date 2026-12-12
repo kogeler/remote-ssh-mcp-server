@@ -32,12 +32,13 @@ export PATH="$PWD:$PATH"
 remote-ssh-mcp --help
 ```
 
-`make runtime-venv` resolves the exact published SSH library from PyPI and
-installs every third-party dependency as a hash-locked binary package. It then
-installs this checkout without dependencies. The target records the installed
-lock inside `venv-runtime/`, verifies package metadata with `pip check`, and
-removes pip from the completed runtime. Development tools are not installed
-there.
+`make runtime-venv` installs the hash-pinned uv from
+`tools/uv/requirements.txt` and runs `uv sync --locked`: the exact published
+SSH library and every other third-party runtime dependency come from PyPI as
+binary packages verified against `uv.lock`, and this checkout is installed
+into the same environment. The target records the synced lock and version
+inside `venv-runtime/`. The runtime contains no pip and no development
+tools.
 
 Every environment lives beneath `.venvs/<machine-user-key>/`. Make and the
 launcher select this directory automatically from an application-specific hash
@@ -48,7 +49,7 @@ a venv manually. A missing or invalid machine ID fails instead of selecting a
 shared directory. Old root-level `venv-*` environments are ignored and left
 untouched; remove them manually when no longer needed.
 
-The launcher does not run pip and does not repair a missing or stale
+The launcher does not install packages and does not repair a missing or stale
 environment. It verifies the recorded runtime lock, the recorded project
 version, the installed MCP distribution, and the installed SSH distribution,
 then executes the installed MCP module with that environment's

@@ -1,11 +1,12 @@
 # Copyright (c) 2026 kogeler
 # SPDX-License-Identifier: MIT
 
-"""Regression tests for the fork-compatible dependency audit policy."""
+"""Regression tests for the strict and base-relative dependency audit policy."""
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -21,24 +22,13 @@ def _run_audit(
     exceptions: list[str],
     report_version: str = "1.0.0",
     exception_version: str = "1.0.0",
+    base_vulnerabilities: list[str] | None = None,
+    base_version: str = "1.0.0",
 ) -> subprocess.CompletedProcess[str]:
     """Run the helper against deterministic report and config documents."""
     report = tmp_path / "report.json"
     config = tmp_path / "exceptions.json"
-    report.write_text(
-        json.dumps(
-            {
-                "dependencies": [
-                    {
-                        "name": "Example_Package",
-                        "version": report_version,
-                        "vulns": [{"id": item} for item in vulnerabilities],
-                    }
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
+    report.write_text(_report(report_version, vulnerabilities), encoding="utf-8")
     config.write_text(
         json.dumps(
             {
@@ -56,18 +46,33 @@ def _run_audit(
         ),
         encoding="utf-8",
     )
+    arguments = ["--report", str(report), "--exceptions", str(config)]
+    if base_vulnerabilities is not None:
+        base = tmp_path / "base-report.json"
+        base.write_text(_report(base_version, base_vulnerabilities), encoding="utf-8")
+        arguments += ["--base-report", str(base)]
+    environment = {**os.environ, "GITHUB_ACTIONS": "false"}
     return subprocess.run(
-        [
-            sys.executable,
-            str(AUDIT_SCRIPT),
-            "--report",
-            str(report),
-            "--exceptions",
-            str(config),
-        ],
+        [sys.executable, str(AUDIT_SCRIPT), *arguments],
         check=False,
         capture_output=True,
         text=True,
+        env=environment,
+    )
+
+
+def _report(version: str, vulnerabilities: list[str]) -> str:
+    """Render one pip-audit JSON report for a single package."""
+    return json.dumps(
+        {
+            "dependencies": [
+                {
+                    "name": "Example_Package",
+                    "version": version,
+                    "vulns": [{"id": item} for item in vulnerabilities],
+                }
+            ]
+        }
     )
 
 
@@ -91,17 +96,17 @@ def test_accepts_an_empty_clean_graph(tmp_path: Path) -> None:
     assert result.stdout == "Dependency audit accepted 0 exact reviewed findings\n"
 
 
-def test_live_audit_includes_the_complete_published_graph() -> None:
-    """The strict audit uses the complete hash-locked dependency graph."""
+def test_live_audit_includes_the_complete_locked_graph() -> None:
+    """The audit exports every locked group natively and audits it strictly."""
     content = AUDIT_SCRIPT.read_text(encoding="utf-8")
 
-    assert "LOCAL_PROJECTS" not in content
-    assert "DEFAULT_AUDIT_LOCKS" in content
-    assert '"requirements-dev.txt"' in content
-    assert '"requirements-docs.txt"' in content
-    assert '"requirements-standalone.txt"' in content
-    assert '"--strict",\n            "--no-deps",' in content
-    assert '"--disable-pip",' in content
+    assert '"--all-groups",\n            "--no-emit-project",' in content
+    assert '"pylock.toml",' in content
+    assert '"--frozen" if frozen else "--locked",' in content
+    assert (
+        '"--locked",\n            str(directory),\n            "--strict",' in content
+    )
+    assert 'BASE_FILES = ("pyproject.toml", "uv.lock")' in content
 
 
 def test_rejects_unexpected_vulnerability(tmp_path: Path) -> None:
@@ -117,17 +122,20 @@ def test_rejects_unexpected_vulnerability(tmp_path: Path) -> None:
     assert "PYSEC-2" in result.stderr
 
 
-def test_rejects_stale_exception(tmp_path: Path) -> None:
-    """A fixed or removed advisory requires exception cleanup."""
+def test_warns_about_stale_exception_without_blocking(tmp_path: Path) -> None:
+    """An update that fixes an excepted advisory is not blocked by cleanup."""
     result = _run_audit(
         tmp_path,
         vulnerabilities=["PYSEC-1"],
         exceptions=["PYSEC-1", "PYSEC-2"],
     )
 
-    assert result.returncode == 1
-    assert "stale vulnerability exceptions" in result.stderr
-    assert "PYSEC-2" in result.stderr
+    assert result.returncode == 0, result.stderr
+    assert (
+        "warning: stale vulnerability exception: example-package==1.0.0: PYSEC-2"
+        in result.stderr
+    )
+    assert result.stdout == "Dependency audit accepted 1 exact reviewed findings\n"
 
 
 def test_rejects_exception_for_another_package_version(tmp_path: Path) -> None:
@@ -142,7 +150,47 @@ def test_rejects_exception_for_another_package_version(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "unexpected vulnerabilities" in result.stderr
-    assert "stale vulnerability exceptions" not in result.stderr
+    assert "- example-package==2.0.0: PYSEC-1" in result.stderr
+
+
+def test_base_relative_audit_reports_inherited_findings_as_warnings(
+    tmp_path: Path,
+) -> None:
+    """A change is not blamed for advisories already present in its base."""
+    result = _run_audit(
+        tmp_path,
+        vulnerabilities=["PYSEC-1"],
+        exceptions=[],
+        report_version="1.1.0",
+        base_vulnerabilities=["PYSEC-1", "PYSEC-2"],
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        "warning: known vulnerability inherited from the base: "
+        "example-package==1.1.0: PYSEC-1" in result.stderr
+    )
+    assert result.stdout == (
+        "Dependency audit accepted 0 exact reviewed findings "
+        "and 1 inherited from the base\n"
+    )
+
+
+def test_base_relative_audit_rejects_introduced_vulnerability(
+    tmp_path: Path,
+) -> None:
+    """A change that brings in a new advisory still fails."""
+    result = _run_audit(
+        tmp_path,
+        vulnerabilities=["PYSEC-1", "PYSEC-3"],
+        exceptions=[],
+        base_vulnerabilities=["PYSEC-1"],
+    )
+
+    assert result.returncode == 1
+    assert "vulnerabilities introduced by this change" in result.stderr
+    assert "- example-package==1.0.0: PYSEC-3" in result.stderr
+    assert "PYSEC-1\n" not in result.stderr.split("introduced by this change")[1]
 
 
 def test_rejects_duplicate_exception(tmp_path: Path) -> None:

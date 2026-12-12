@@ -1,32 +1,72 @@
 # Copyright (c) 2026 kogeler
 # SPDX-License-Identifier: MIT
 
+# One open update per ecosystem and one grouped security update keep updates
+# from conflicting: no two Dependabot branches rewrite uv.lock at the same
+# time, and every security fix for the graph arrives together instead of one
+# advisory per pull request.
 version: 2
 updates:
-  - package-ecosystem: pip
+  # uv owns pyproject.toml and the universal uv.lock, including transitive
+  # packages.
+  - package-ecosystem: uv
     directory: /
+    # Runtime requirements are bounded. An in-range release updates the lock
+    # alone; a release outside a bound raises that bound in the same update.
+    versioning-strategy: increase-if-necessary
+    # Grouping alone does not opt transitive lock entries into version updates.
+    allow:
+      - dependency-type: all
     schedule:
       interval: weekly
       day: monday
       time: "05:00"
       timezone: Etc/UTC
-    open-pull-requests-limit: 5
-    exclude-paths:
-      - pyproject.toml
+    open-pull-requests-limit: 1
+    rebase-strategy: auto
+    # A release younger than a week is not proposed: compromised releases are
+    # usually found and pulled within days. Security updates are not delayed.
+    cooldown:
+      default-days: 7
     groups:
       python:
         patterns:
           - "*"
+      python-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
 
-  - package-ecosystem: github-actions
-    directory: /
+  # The hash-pinned uv that Make installs into every host environment and image.
+  - package-ecosystem: pip
+    directory: /tools/uv
     schedule:
       interval: weekly
       day: monday
       time: "05:10"
       timezone: Etc/UTC
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 1
+    rebase-strategy: auto
+    cooldown:
+      default-days: 7
+
+  # Every action is pinned to a full commit SHA.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:20"
+      timezone: Etc/UTC
+    open-pull-requests-limit: 1
+    rebase-strategy: auto
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
+        patterns:
+          - "*"
+      github-actions-security:
+        applies-to: security-updates
         patterns:
           - "*"

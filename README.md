@@ -34,8 +34,9 @@ terminal noise or file contents through the model context.
 - OpenSSH and rsync on both machines, plus the standard `false` utility locally
 - CPython 3.13 or 3.14 with `venv`, Bash, and GNU Make when installing from
   source; the standalone Linux executable bundles its Python runtime
-- access to the published [`ssh-wrapper`](https://pypi.org/project/ssh-wrapper/)
-  wheel pinned in `requirements.in` when preparing a source environment
+- access to PyPI for the published
+  [`ssh-wrapper`](https://pypi.org/project/ssh-wrapper/) wheel and the other
+  packages pinned in `uv.lock` when preparing a source environment
 - rootless Podman only for disposable container and live acceptance targets
 
 ## Quick Start
@@ -56,17 +57,18 @@ export PATH="$PWD:$PATH"
 remote-ssh-mcp --help
 ```
 
-`make runtime-venv` is a required, explicit installation step. It installs all
-third-party dependencies as hash-verified binary packages, installs this
-checkout without dependencies into `.venvs/<machine-user-key>/venv-runtime/`,
-verifies the exact published `ssh-wrapper` dependency, and removes pip from the
-completed runtime. Make and the launcher select that directory automatically
-from an application-specific hash of `/etc/machine-id` and the local UID, so a
-checkout shared across machines, for example on a network drive, keeps a
-separate environment per machine: run `make runtime-venv` once on each machine.
+`make runtime-venv` is a required, explicit installation step. It installs a
+hash-pinned uv, syncs the runtime dependencies from `uv.lock` as hash-verified
+binary packages together with this checkout into
+`.venvs/<machine-user-key>/venv-runtime/`, and verifies the exact published
+`ssh-wrapper` dependency. The completed runtime contains no pip. Make and the
+launcher select that directory automatically from an application-specific hash
+of `/etc/machine-id` and the local UID, so a checkout shared across machines,
+for example on a network drive, keeps a separate environment per machine: run
+`make runtime-venv` once on each machine.
 The launcher never installs or updates packages and refuses a missing or stale
-environment. Its state is bound to both `requirements.txt` and the project
-`.version`, so a dependency or product-version change requires an explicit
+environment. Its state is bound to both `uv.lock` and the project `.version`,
+so a dependency or product-version change requires an explicit
 `make runtime-venv` refresh.
 
 After setup, add `remote-ssh-mcp` to your MCP client. The server starts

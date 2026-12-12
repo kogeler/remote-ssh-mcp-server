@@ -1,4 +1,0 @@
-# The standalone build environment extends the published runtime.
--r requirements.in
-
-pyinstaller==6.22.3
