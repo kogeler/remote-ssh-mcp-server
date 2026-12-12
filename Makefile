@@ -22,24 +22,28 @@ STANDALONE_PYTHON := $(STANDALONE_VENV)/bin/python
 DOCS_PYTHON := $(DOCS_VENV)/bin/python
 RUFF := $(LINT_VENV)/bin/ruff
 MKDOCS := $(DOCS_VENV)/bin/mkdocs
-RUNTIME_INPUT := requirements.in
-DEVELOPMENT_INPUT := requirements-dev.in
-LINT_INPUT := requirements-lint.in
-STANDALONE_INPUT := requirements-standalone.in
-DOCS_INPUT := requirements-docs.in
-RUNTIME_LOCK := requirements.txt
-DEVELOPMENT_LOCK := requirements-dev.txt
-LINT_LOCK := requirements-lint.txt
-STANDALONE_LOCK := requirements-standalone.txt
-DOCS_LOCK := requirements-docs.txt
-COMPILE := --quiet --strip-extras --allow-unsafe --generate-hashes \
-	--no-emit-find-links --rebuild
-LOCK_UPGRADE ?=
+# uv is an ordinary PyPI package: Make installs the hash-pinned release from
+# its one owner file into this machine's namespace. uv.lock is the only
+# committed Python lock; every environment selects one group from it.
+UV_REQUIREMENTS := tools/uv/requirements.txt
+UV_VENV := $(VENV_ROOT)/venv-uv
+UV := $(UV_VENV)/bin/uv
+LOCK := uv.lock
+# Environments use exactly SYSTEM_PYTHON; uv neither downloads nor prefers
+# its own managed interpreters.
+export UV_PYTHON_DOWNLOADS := never
+export UV_PYTHON_PREFERENCE := only-system
+PROJECT_PYTHON := $(shell '$(SYSTEM_PYTHON)' -c 'import sys; print(sys.executable)')
+# --locked refuses a stale lock instead of rewriting it, and --no-build accepts
+# only published wheels for third-party packages.
+UV_SYNC = $(UV) sync --quiet --locked --no-build --python '$(PROJECT_PYTHON)'
 VERSION_ARGS ?=
+# A base commit turns the audit into a pull-request gate: only vulnerabilities
+# the change itself introduces fail. Empty means the strict release audit.
+AUDIT_BASE_REF ?=
 ARTIFACTS := .artifacts
 COVERAGE_REPORT := coverage-report.md
 COVERAGE_TOTAL := coverage-total.txt
-DEPENDENCY_SNAPSHOT := $(ARTIFACTS)/dependency-snapshot.json
 RELEASE_NOTES := $(ARTIFACTS)/release-notes.md
 NORMALIZATION_EPOCH := 315532800
 STANDALONE_ARCH ?=
@@ -48,8 +52,7 @@ SOURCES := remote_ssh_mcp tests tools/container_payload.py \
 	tools/audit_docs_site.py tools/build_standalone.py tools/checksums.py \
 	tools/smoke_standalone.py \
 	tools/standalone_entry.py tools/verify_standalone.py \
-	.github/scripts/dependency_audit.py \
-	.github/scripts/dependency_snapshot.py .github/scripts/license_policy.py \
+	.github/scripts/dependency_audit.py .github/scripts/license_policy.py \
 	.github/scripts/pr_body.py \
 	.github/scripts/version.py \
 	doc/site remote-ssh-mcp.py
@@ -61,20 +64,21 @@ ACTIONLINT_IMAGE := docker.io/rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb
 include make/container.mk
 include make/live.mk
 
-.PHONY: help runtime-venv dev-venv lint-venv standalone-venv docs-venv lock \
-	refresh-dependencies freeze-check format format-check lint type-check bandit \
-	test host-tests package standalone smoke-standalone checksums \
+.PHONY: help uv-venv runtime-venv dev-venv lint-venv standalone-venv docs-venv \
+	lock lock-check refresh-dependencies format format-check lint type-check \
+	bandit test host-tests package standalone smoke-standalone checksums \
 	docs-build docs-audit docs-serve \
 	test-network-block confinement-test coverage-report syntax \
-	shellcheck version-check version-sync release-notes dependency-snapshot \
+	shellcheck version-check version-sync release-notes \
 	compatibility-python audit audit-raw licenses outdated \
 	validator-image-actionlint validate-actions check ci clean
 
 help:
 	@printf '%s\n' \
 		'make runtime-venv  Install the explicit runtime environment' \
-		'make lock          Regenerate all five exact hash locks' \
-		'make refresh-dependencies  Upgrade and regenerate all locks' \
+		'make lock          Update uv.lock after editing pyproject.toml' \
+		'make lock-check    Verify uv.lock without rewriting it' \
+		'make refresh-dependencies  Upgrade the complete locked graph' \
 		'make format        Apply Ruff fixes and formatting' \
 		'make test          Run the ordinary parallel test suite' \
 		'make package       Build and install-test wheel and source archive' \
@@ -84,9 +88,11 @@ help:
 		'make docs-serve    Serve the documentation site locally' \
 		'make host-tests    Run explicitly marked host tests' \
 		'make audit         Enforce reviewed vulnerability policy' \
-		'make licenses      Enforce license policy across all five locks' \
-		'make dependency-snapshot  Render the five lock manifests' \
+		'                  (AUDIT_BASE_REF=<commit>: only new findings fail)' \
+		'make licenses      Enforce license policy across all environments' \
+		'make outdated      List direct dependencies with newer releases' \
 		'make version-check Verify exact release metadata' \
+		'make version-sync  Mirror .version into metadata and uv.lock' \
 		'make release-notes Render notes for the current version' \
 		'make images        Build the project development and live images' \
 		'make live-test     Run the automatic ephemeral-key MCP live matrix' \
@@ -95,137 +101,48 @@ help:
 		'make check         Run tests, linters, packaging, policy, and compatibility' \
 		'make ci            Run make check plus the vulnerability audit'
 
-runtime-venv:
-	@if [[ ! -x '$(RUNTIME_PYTHON)' ]] || \
-		[[ ! -f '$(RUNTIME_VENV)/.requirements.txt' ]] || \
-		[[ ! -f '$(RUNTIME_VENV)/.version' ]] || \
-		! cmp -s requirements.txt '$(RUNTIME_VENV)/.requirements.txt' || \
-		! cmp -s .version '$(RUNTIME_VENV)/.version' || \
-		! '$(RUNTIME_PYTHON)' -c 'import importlib.metadata, pathlib, remote_ssh_mcp, ssh_wrapper; expected = pathlib.Path(".version").read_text(encoding="utf-8").strip(); assert remote_ssh_mcp.__version__ == expected; assert importlib.metadata.version("remote-ssh-mcp") == expected; assert importlib.metadata.version("ssh-wrapper") == next(line.split("==", 1)[1].split()[0] for line in pathlib.Path("requirements.txt").read_text(encoding="utf-8").splitlines() if line.startswith("ssh-wrapper=="))' >/dev/null 2>&1 || \
-		'$(RUNTIME_PYTHON)' -c 'import pip' >/dev/null 2>&1; then \
-		if [[ -e '$(RUNTIME_VENV)' ]]; then \
-			find '$(RUNTIME_VENV)' -depth -delete; \
-		fi; \
-		'$(SYSTEM_PYTHON)' -m venv '$(RUNTIME_VENV)'; \
-		'$(RUNTIME_PYTHON)' -m pip install --quiet --require-hashes \
-			--only-binary=:all: \
-			--requirement requirements.txt; \
-		'$(RUNTIME_PYTHON)' -m pip install --quiet --no-deps --editable .; \
-		'$(RUNTIME_PYTHON)' -m pip check; \
-		'$(RUNTIME_PYTHON)' -m pip uninstall --quiet --yes pip; \
-		cp -- requirements.txt '$(RUNTIME_VENV)/.requirements.txt'; \
-		cp -- .version '$(RUNTIME_VENV)/.version'; \
+uv-venv:
+	@if [[ ! -x '$(UV)' ]] || \
+		[[ ! -f '$(UV_VENV)/.requirements.txt' ]] || \
+		! cmp -s '$(UV_REQUIREMENTS)' '$(UV_VENV)/.requirements.txt'; then \
+		if [[ -e '$(UV_VENV)' ]]; then find '$(UV_VENV)' -depth -delete; fi; \
+		'$(SYSTEM_PYTHON)' -m venv '$(UV_VENV)'; \
+		'$(UV_VENV)/bin/python' -m pip install --quiet --require-hashes \
+			--only-binary=:all: --no-deps --requirement '$(UV_REQUIREMENTS)'; \
+		cp -- '$(UV_REQUIREMENTS)' '$(UV_VENV)/.requirements.txt'; \
 	fi
 
-dev-venv:
-	@if [[ ! -x '$(DEV_PYTHON)' ]] || \
-		[[ ! -f '$(DEV_VENV)/.requirements-dev.txt' ]] || \
-		! cmp -s requirements-dev.txt '$(DEV_VENV)/.requirements-dev.txt' || \
-		! '$(DEV_PYTHON)' -c 'import importlib.metadata, pathlib, pip, ssh_wrapper; assert importlib.metadata.version("ssh-wrapper") == next(line.split("==", 1)[1].split()[0] for line in pathlib.Path("requirements-dev.txt").read_text(encoding="utf-8").splitlines() if line.startswith("ssh-wrapper=="))' >/dev/null 2>&1; then \
-		if [[ -e '$(DEV_VENV)' ]]; then find '$(DEV_VENV)' -depth -delete; fi; \
-		'$(SYSTEM_PYTHON)' -m venv '$(DEV_VENV)'; \
-		'$(DEV_PYTHON)' -m pip install --quiet --require-hashes \
-			--only-binary=:all: \
-			--requirement requirements-dev.txt; \
-		cp -- requirements-dev.txt '$(DEV_VENV)/.requirements-dev.txt'; \
-	fi
-	@$(DEV_PYTHON) -m pip install --quiet --no-deps --editable .
-	@$(DEV_PYTHON) -m pip check
+# The prepared runtime is bound to the exact lock and .version it was synced
+# from; the launcher refuses to start when either differs.
+runtime-venv: uv-venv
+	@rm -f -- '$(RUNTIME_VENV)/.uv.lock' '$(RUNTIME_VENV)/.version'
+	@UV_PROJECT_ENVIRONMENT='$(RUNTIME_VENV)' $(UV_SYNC) --no-default-groups
+	@'$(RUNTIME_PYTHON)' -I -c 'import importlib.metadata, pathlib, sys, tomllib, remote_ssh_mcp, ssh_wrapper; expected = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").strip(); locked = {package["name"]: package.get("version") for package in tomllib.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))["package"]}; assert remote_ssh_mcp.__version__ == expected; assert importlib.metadata.version("remote-ssh-mcp") == expected; assert importlib.metadata.version("ssh-wrapper") == locked["ssh-wrapper"]' .version '$(LOCK)'
+	@cp -- '$(LOCK)' '$(RUNTIME_VENV)/.uv.lock'
+	@cp -- .version '$(RUNTIME_VENV)/.version'
 
-standalone-venv:
-	@if [[ ! -x '$(STANDALONE_PYTHON)' ]] || \
-		[[ ! -f '$(STANDALONE_VENV)/.requirements-standalone.txt' ]] || \
-		! cmp -s '$(STANDALONE_LOCK)' \
-			'$(STANDALONE_VENV)/.requirements-standalone.txt' || \
-		! '$(STANDALONE_PYTHON)' -c \
-			'import PyInstaller, mcp, pip, pydantic, ssh_wrapper' \
-			>/dev/null 2>&1; then \
-		if [[ -e '$(STANDALONE_VENV)' ]]; then \
-			find '$(STANDALONE_VENV)' -depth -delete; \
-		fi; \
-		'$(SYSTEM_PYTHON)' -m venv '$(STANDALONE_VENV)'; \
-		'$(STANDALONE_PYTHON)' -m pip install --quiet --require-hashes \
-			--only-binary=:all: --requirement '$(STANDALONE_LOCK)'; \
-		cp -- '$(STANDALONE_LOCK)' \
-			'$(STANDALONE_VENV)/.requirements-standalone.txt'; \
-	fi
-	@$(STANDALONE_PYTHON) -m pip check
+dev-venv: uv-venv
+	@UV_PROJECT_ENVIRONMENT='$(DEV_VENV)' $(UV_SYNC) --no-default-groups \
+		--group dev
 
-lock: lock-image
-	@$(BOX_ARCHIVE) | $(PODMAN) run $(LOCK_ONLINE) \
-		--env BOX_EXPORT="$(RUNTIME_LOCK) $(DEVELOPMENT_LOCK) $(LINT_LOCK) $(STANDALONE_LOCK) $(DOCS_LOCK)" \
-		--env BOX_EXPORT_ON_SUCCESS=1 $(LOCK_TAG) sh -ceu \
-		'python -m piptools compile $(COMPILE) $(LOCK_UPGRADE) \
-			--output-file=$(RUNTIME_LOCK) $(RUNTIME_INPUT); \
-		python -m piptools compile $(COMPILE) $(LOCK_UPGRADE) \
-			--output-file=$(DEVELOPMENT_LOCK) $(DEVELOPMENT_INPUT); \
-		python -m piptools compile $(COMPILE) $(LOCK_UPGRADE) \
-			--output-file=$(LINT_LOCK) $(LINT_INPUT); \
-		python -m piptools compile $(COMPILE) $(LOCK_UPGRADE) \
-			--output-file=$(STANDALONE_LOCK) $(STANDALONE_INPUT); \
-		python -m piptools compile $(COMPILE) $(LOCK_UPGRADE) \
-			--output-file=$(DOCS_LOCK) $(DOCS_INPUT); \
-		chmod 0644 $(RUNTIME_LOCK) $(DEVELOPMENT_LOCK) $(LINT_LOCK) \
-			$(STANDALONE_LOCK) $(DOCS_LOCK)' \
-		| $(PAYLOAD_MERGE)
+standalone-venv: uv-venv
+	@UV_PROJECT_ENVIRONMENT='$(STANDALONE_VENV)' $(UV_SYNC) \
+		--no-default-groups --group standalone --no-install-project
 
-refresh-dependencies:
-	@$(MAKE) lock LOCK_UPGRADE=--upgrade
-	@for path in $(RUNTIME_VENV) $(DEV_VENV) $(LINT_VENV) $(STANDALONE_VENV) \
-		$(DOCS_VENV); do \
-		if [[ -e "$$path" ]]; then find "$$path" -depth -delete; fi; \
-	done
+lint-venv: uv-venv
+	@UV_PROJECT_ENVIRONMENT='$(LINT_VENV)' $(UV_SYNC) --only-group lint
 
-freeze-check: lock-image
-	@$(BOX_ARCHIVE) | $(PODMAN) run $(LOCK_ONLINE) $(LOCK_TAG) bash -ceu \
-		'python -m piptools compile $(COMPILE) \
-			--constraint=$(RUNTIME_LOCK) --output-file=/tmp/runtime.txt \
-			$(RUNTIME_INPUT); \
-		python -m piptools compile $(COMPILE) \
-			--constraint=$(DEVELOPMENT_LOCK) \
-			--output-file=/tmp/development.txt $(DEVELOPMENT_INPUT); \
-		python -m piptools compile $(COMPILE) \
-			--constraint=$(LINT_LOCK) --output-file=/tmp/lint.txt \
-			$(LINT_INPUT); \
-		python -m piptools compile $(COMPILE) \
-			--constraint=$(STANDALONE_LOCK) \
-			--output-file=/tmp/standalone.txt $(STANDALONE_INPUT); \
-		python -m piptools compile $(COMPILE) \
-			--constraint=$(DOCS_LOCK) \
-			--output-file=/tmp/docs.txt $(DOCS_INPUT); \
-		diff -u <(sed "/^[[:space:]]*#/d" $(RUNTIME_LOCK)) \
-			<(sed "/^[[:space:]]*#/d" /tmp/runtime.txt); \
-		diff -u <(sed "/^[[:space:]]*#/d" $(DEVELOPMENT_LOCK)) \
-			<(sed "/^[[:space:]]*#/d" /tmp/development.txt); \
-		diff -u <(sed "/^[[:space:]]*#/d" $(LINT_LOCK)) \
-			<(sed "/^[[:space:]]*#/d" /tmp/lint.txt); \
-		diff -u <(sed "/^[[:space:]]*#/d" $(STANDALONE_LOCK)) \
-			<(sed "/^[[:space:]]*#/d" /tmp/standalone.txt); \
-		diff -u <(sed "/^[[:space:]]*#/d" $(DOCS_LOCK)) \
-			<(sed "/^[[:space:]]*#/d" /tmp/docs.txt)'
+docs-venv: uv-venv
+	@UV_PROJECT_ENVIRONMENT='$(DOCS_VENV)' $(UV_SYNC) --only-group docs
 
-lint-venv:
-	@if [[ ! -x '$(RUFF)' ]] || \
-		[[ ! -f '$(LINT_VENV)/.requirements-lint.txt' ]] || \
-		! cmp -s requirements-lint.txt '$(LINT_VENV)/.requirements-lint.txt'; then \
-		if [[ -e '$(LINT_VENV)' ]]; then find '$(LINT_VENV)' -depth -delete; fi; \
-		'$(SYSTEM_PYTHON)' -m venv '$(LINT_VENV)'; \
-		'$(LINT_PYTHON)' -m pip install --quiet --require-hashes \
-			--only-binary=:all: --requirement requirements-lint.txt; \
-		cp -- requirements-lint.txt '$(LINT_VENV)/.requirements-lint.txt'; \
-	fi
+lock: uv-venv
+	@$(UV) lock
 
-docs-venv:
-	@if [[ ! -x '$(MKDOCS)' ]] || \
-		[[ ! -f '$(DOCS_VENV)/.requirements-docs.txt' ]] || \
-		! cmp -s '$(DOCS_LOCK)' '$(DOCS_VENV)/.requirements-docs.txt' || \
-		! '$(DOCS_PYTHON)' -c 'import mkdocs, pip' >/dev/null 2>&1; then \
-		if [[ -e '$(DOCS_VENV)' ]]; then find '$(DOCS_VENV)' -depth -delete; fi; \
-		'$(SYSTEM_PYTHON)' -m venv '$(DOCS_VENV)'; \
-		'$(DOCS_PYTHON)' -m pip install --quiet --require-hashes \
-			--only-binary=:all: --requirement '$(DOCS_LOCK)'; \
-		cp -- '$(DOCS_LOCK)' '$(DOCS_VENV)/.requirements-docs.txt'; \
-	fi
+lock-check: uv-venv
+	@$(UV) lock --check
+
+refresh-dependencies: uv-venv
+	@$(UV) lock --upgrade
 
 docs-build: docs-venv
 	@$(MKDOCS) build --strict --clean
@@ -374,38 +291,27 @@ shellcheck: toolbox-image
 version-check:
 	@$(SYSTEM_PYTHON) .github/scripts/version.py check $(VERSION_ARGS)
 
-version-sync:
+version-sync: uv-venv
 	@$(SYSTEM_PYTHON) .github/scripts/version.py sync
+	@$(UV) lock
 
 release-notes:
 	@mkdir -p $(ARTIFACTS)
 	@$(SYSTEM_PYTHON) .github/scripts/version.py notes --output $(RELEASE_NOTES)
 
-dependency-snapshot:
-	@mkdir -p $(ARTIFACTS)
-	@$(SYSTEM_PYTHON) .github/scripts/dependency_snapshot.py \
-		--output $(DEPENDENCY_SNAPSHOT)
-
+# The universal lock already covers the declared minimum Python, so the
+# compatibility run installs the same locked graph instead of resolving anew.
 compatibility-python: compatibility-image
-	@mkdir -p $(ARTIFACTS)/compatibility
 	@$(BOX_ARCHIVE) | $(PODMAN) run $(COMPATIBILITY_ONLINE) \
-		--env BOX_EXPORT="$(ARTIFACTS)/compatibility/python313-resolved.txt" \
-		--env BOX_EXPORT_ON_SUCCESS=1 $(COMPATIBILITY_TAG) sh -ceu \
-		'mkdir -p $(ARTIFACTS)/compatibility; \
-		python -m piptools compile $(COMPILE) \
-			--output-file=$(ARTIFACTS)/compatibility/python313-resolved.txt \
-			$(DEVELOPMENT_INPUT); \
-		python -m venv /tmp/python313-tests; \
-		/tmp/python313-tests/bin/python -m pip install --quiet --require-hashes \
-			--only-binary=:all: \
-			--requirement $(ARTIFACTS)/compatibility/python313-resolved.txt; \
-		/tmp/python313-tests/bin/python -m pip install --quiet --no-deps \
-			--editable .; \
-		/tmp/python313-tests/bin/python -m pip check; \
-		/tmp/python313-tests/bin/python -m pytest' | $(PAYLOAD_MERGE)
+		$(COMPATIBILITY_TAG) sh -ceu \
+		'UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=/tmp/python313-tests \
+			uv sync --quiet --locked --no-build \
+			--python /usr/local/bin/python3.13 --no-default-groups --group dev; \
+		/tmp/python313-tests/bin/python -m pytest'
 
 audit: dev-venv
-	@$(DEV_PYTHON) .github/scripts/dependency_audit.py
+	@$(DEV_PYTHON) .github/scripts/dependency_audit.py --uv '$(UV)' \
+		$(if $(AUDIT_BASE_REF),--base-ref '$(AUDIT_BASE_REF)')
 
 audit-raw: dev-venv
 	@$(DEV_PYTHON) -m pip_audit --local --strict
@@ -413,8 +319,8 @@ audit-raw: dev-venv
 licenses: runtime-venv dev-venv lint-venv standalone-venv docs-venv
 	@$(DEV_PYTHON) .github/scripts/license_policy.py --venv-root '$(VENV_ROOT)'
 
-outdated: dev-venv
-	@$(DEV_PYTHON) -m pip list --outdated
+outdated: uv-venv
+	@$(UV) tree --outdated --depth=1 --all-groups
 
 validator-image-actionlint:
 	@$(PODMAN) image exists '$(ACTIONLINT_TAG)' || { \
@@ -431,8 +337,8 @@ validate-actions: validator-image-actionlint
 		.github/workflows/*.yml
 
 check: lint format-check type-check bandit test package docs-audit test-network-block \
-	confinement-test syntax shellcheck freeze-check dependency-snapshot \
-	version-check compatibility-python licenses validate-actions
+	confinement-test syntax shellcheck lock-check version-check \
+	compatibility-python licenses validate-actions
 
 ci: check audit
 
@@ -442,7 +348,7 @@ clean:
 	@find remote_ssh_mcp tests tools doc/site .github/scripts -depth -type d \
 		-name __pycache__ -empty -delete
 	@for path in '$(RUNTIME_VENV)' '$(DEV_VENV)' '$(LINT_VENV)' \
-		'$(STANDALONE_VENV)' '$(DOCS_VENV)' \
+		'$(STANDALONE_VENV)' '$(DOCS_VENV)' '$(UV_VENV)' \
 		.pytest_cache .ruff_cache .mypy_cache .coverage coverage.xml .artifacts \
 		__pycache__ build dist site remote_ssh_mcp.egg-info; do \
 		if [[ -e "$$path" ]]; then find "$$path" -depth -delete; fi; \

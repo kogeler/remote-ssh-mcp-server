@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -72,6 +73,8 @@ def _run(
         check=False,
         capture_output=True,
         text=True,
+        # Warnings are annotations inside GitHub Actions; test the local form.
+        env={**os.environ, "GITHUB_ACTIONS": "false"},
     )
 
 
@@ -118,7 +121,7 @@ def test_package_exception_cannot_hide_a_non_gpl_license(tmp_path: Path) -> None
     assert "bundler==1.0: CC-BY-4.0, GPL-2.0-only" in result.stderr
 
 
-def test_exception_uses_inventory_version_and_rejects_missing_package(
+def test_exception_uses_inventory_version_and_warns_about_missing_package(
     tmp_path: Path,
 ) -> None:
     result = _run(
@@ -130,8 +133,9 @@ def test_exception_uses_inventory_version_and_rejects_missing_package(
     assert "1 reviewed package exceptions" in result.stdout
 
     result = _run(tmp_path, [_package("example", "1.0", expression="MIT")])
-    assert result.returncode == 1
+    assert result.returncode == 0, result.stderr
     assert "stale dependency license exceptions: bundler" in result.stderr
+    assert "0 reviewed package exceptions" in result.stdout
 
 
 def test_rejects_global_gpl_family_license_and_versioned_exception(

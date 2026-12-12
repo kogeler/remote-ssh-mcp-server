@@ -15,17 +15,18 @@ to be retried without weakening progression.
 
 When a maintainer deliberately prepares a release, advance `.version`, move
 the accumulated notes into one matching dated section, retain the empty
-`## Unreleased` heading, and run `make version-sync`. `make version-check`
+`## Unreleased` heading, and run `make version-sync`, which mirrors the
+version into package metadata and records it in `uv.lock`. `make version-check`
 rejects drift, duplicate or missing sections, malformed dates, and repository
 metadata mismatches. `make release-notes` renders the exact release body with
 a tag-stable link to this repository.
 
-When a pull request changes `CHANGELOG.md`, repository automation copies the
-newest level-two section containing a bullet entry into one managed block in
-the pull-request body. A populated `Unreleased` section is shown even though
-`.version` remains unchanged. Contributors may freely edit text outside the
-marker block; malformed or duplicate markers fail instead of replacing manual
-text.
+When a pull request from a branch of this repository changes `CHANGELOG.md`,
+repository automation copies the newest level-two section containing a bullet
+entry into one managed block in the pull-request body. A populated
+`Unreleased` section is shown even though `.version` remains unchanged.
+Contributors may freely edit text outside the marker block; malformed or
+duplicate markers fail instead of replacing manual text.
 
 On every direct push to `main`, the release workflow determines publication
 need from exact external state rather than from changed paths. A complete

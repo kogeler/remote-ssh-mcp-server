@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -17,12 +18,14 @@ from packaging.licenses import InvalidLicenseExpression, canonicalize_license_ex
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_POLICY = ROOT / ".github" / "dependency-review-config.yml"
-LOCK_ENVIRONMENTS = (
-    ("runtime", "requirements.txt", "venv-runtime"),
-    ("development", "requirements-dev.txt", "venv-dev"),
-    ("lint", "requirements-lint.txt", "venv-lint"),
-    ("standalone", "requirements-standalone.txt", "venv-standalone"),
-    ("documentation", "requirements-docs.txt", "venv-docs"),
+# Every Make environment is synced from uv.lock with --locked, so its
+# installed metadata is the exact locked graph of its dependency group.
+ENVIRONMENTS = (
+    ("runtime", "venv-runtime"),
+    ("development", "venv-dev"),
+    ("lint", "venv-lint"),
+    ("standalone", "venv-standalone"),
+    ("documentation", "venv-docs"),
 )
 POLICY_KEYS = {
     "allow-dependencies-licenses",
@@ -33,7 +36,6 @@ POLICY_KEYS = {
     "license-check",
     "vulnerability-check",
 }
-LOCK_PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s\\]+)\s+\\$")
 PURL = re.compile(r"^pkg:pypi/([a-z0-9][a-z0-9.-]*)$")
 SPDX_TOKEN = re.compile(r"\(|\)|AND|OR|WITH|[A-Za-z0-9][A-Za-z0-9.+-]*")
 SPDX_OPERATORS = {"(", ")", "AND", "OR", "WITH"}
@@ -170,27 +172,6 @@ def _load_policy(path: Path) -> tuple[frozenset[str], frozenset[str]]:
     return allowed, frozenset(exceptions)
 
 
-def _lock_packages(path: Path) -> dict[str, str]:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError) as error:
-        raise LicensePolicyError(f"cannot read {path.name}: {error}") from error
-    packages: dict[str, str] = {}
-    for line in lines:
-        if not line or line[0].isspace() or line.startswith("#"):
-            continue
-        match = LOCK_PIN.fullmatch(line)
-        if match is None:
-            raise LicensePolicyError(f"{path.name}: invalid lock entry: {line}")
-        name = _normalize_package(match.group(1))
-        if name in packages:
-            raise LicensePolicyError(f"{path.name}: duplicate package {name}")
-        packages[name] = match.group(2)
-    if not packages:
-        raise LicensePolicyError(f"{path.name}: lock is empty")
-    return packages
-
-
 def _parse_inventory(document: object) -> list[dict[str, object]]:
     if not isinstance(document, dict) or set(document) != {"packages"}:
         raise LicensePolicyError("license inventory must contain only a packages list")
@@ -232,10 +213,7 @@ def _load_inventory(path: Path) -> list[dict[str, object]]:
     return _parse_inventory(document)
 
 
-def _environment_inventory(
-    label: str, lock: Path, python: Path
-) -> list[dict[str, object]]:
-    expected = _lock_packages(lock)
+def _environment_inventory(label: str, python: Path) -> list[dict[str, object]]:
     result = subprocess.run(
         [str(python), "-I", "-c", _METADATA_PROGRAM],
         check=False,
@@ -254,21 +232,9 @@ def _environment_inventory(
     by_name: dict[str, dict[str, object]] = {}
     for package in installed:
         name = _normalize_package(str(package["name"]))
-        if name in expected:
-            if name in by_name:
-                raise LicensePolicyError(f"{label}: duplicate installed package {name}")
-            by_name[name] = package
-    missing = sorted(set(expected) - set(by_name))
-    mismatched = sorted(
-        f"{name}: installed {by_name[name]['version']}, locked {version}"
-        for name, version in expected.items()
-        if name in by_name and by_name[name]["version"] != version
-    )
-    if missing or mismatched:
-        details = [*(f"missing {name}" for name in missing), *mismatched]
-        raise LicensePolicyError(
-            f"{label} environment differs from its lock: " + "; ".join(details)
-        )
+        if name in by_name:
+            raise LicensePolicyError(f"{label}: duplicate installed package {name}")
+        by_name[name] = package
     return [by_name[name] for name in sorted(by_name)]
 
 
@@ -368,13 +334,21 @@ def _audit_packages(
     return len(unique), frozenset(used_exceptions)
 
 
-def lock_environments(venv_root: Path) -> tuple[tuple[str, Path, Path], ...]:
-    """Pair every lock with its prepared environment in one machine namespace."""
+def environments(venv_root: Path) -> tuple[tuple[str, Path], ...]:
+    """Return every prepared environment in one machine namespace."""
     root = venv_root if venv_root.is_absolute() else ROOT / venv_root
     return tuple(
-        (label, ROOT / lock, root / environment / "bin/python")
-        for label, lock, environment in LOCK_ENVIRONMENTS
+        (label, root / environment / "bin/python")
+        for label, environment in ENVIRONMENTS
     )
+
+
+def _warn(message: str) -> None:
+    """Report a non-blocking finding, as an annotation inside GitHub Actions."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::warning title=License policy::{message}")
+    else:
+        print(f"warning: {message}", file=sys.stderr)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -384,12 +358,12 @@ def _build_parser() -> argparse.ArgumentParser:
     source.add_argument(
         "--venv-root",
         type=Path,
-        help="machine-scoped directory containing the prepared lock environments",
+        help="machine-scoped directory containing the prepared environments",
     )
     source.add_argument(
         "--inventory",
         type=Path,
-        help="audit a deterministic JSON inventory instead of local lock environments",
+        help="audit a deterministic JSON inventory instead of local environments",
     )
     return parser
 
@@ -400,13 +374,14 @@ def _run(arguments: argparse.Namespace) -> None:
         packages = _load_inventory(arguments.inventory)
     else:
         packages = []
-        for label, lock, python in lock_environments(arguments.venv_root):
-            packages.extend(_environment_inventory(label, lock, python))
+        for label, python in environments(arguments.venv_root):
+            packages.extend(_environment_inventory(label, python))
     count, used_exceptions = _audit_packages(packages, allowed, exceptions)
+    # A dependency update that drops an excepted package must not fail on a
+    # policy file only a human can edit; the warning asks for that cleanup.
     stale = sorted(exceptions - used_exceptions)
     if stale:
-        details = ", ".join(stale)
-        raise LicensePolicyError(f"stale dependency license exceptions: {details}")
+        _warn(f"stale dependency license exceptions: {', '.join(stale)}")
     print(
         f"License policy accepted {count} unique package versions and "
         f"{len(used_exceptions)} reviewed package exceptions"

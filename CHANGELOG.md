@@ -5,6 +5,42 @@ SSH transport library have their own changelog.
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-12
+
+### Changed
+
+- Updated the runtime to `mcp==2.3.0` and `pydantic==2.14.4` and refreshed
+  every locked development, documentation, and standalone dependency,
+  including the fixed releases for the published `filelock`, `msgpack`,
+  `opentelemetry-api`, `pyjwt`, and `setuptools` advisories.
+- Replaced the five pip-compile `requirements*.in`/`requirements*.txt` pairs
+  with one universal `uv.lock`. `pyproject.toml` now declares bounded runtime
+  requirements and the `dev`, `lint`, `standalone`, and `docs` dependency
+  groups; Make installs a hash-pinned uv from `tools/uv/requirements.txt` and
+  syncs every environment with `uv sync --locked`, third-party wheels only.
+- Bound the prepared runtime and the source launcher to `uv.lock` and
+  `.version` instead of `requirements.txt`. An existing checkout reports a
+  stale runtime until `make runtime-venv` is run once.
+- Made the Python 3.13 compatibility run install the same locked graph instead
+  of resolving the newest releases at test time.
+- Switched Dependabot to the native `uv` ecosystem with transitive updates, at
+  most one open version update per ecosystem, a seven-day cooldown, and one
+  grouped security update, so dependency updates no longer conflict with each
+  other.
+- Moved the vulnerability audit into its own CI job that fails a pull request
+  or `main` push only for advisories the change introduces; advisories already
+  present in the base graph are reported as warnings, and a release still
+  audits the complete graph strictly. Stale audit and license exceptions are
+  warnings instead of failures.
+- Added one always-reporting `CI result` job for branch protection, removed
+  the custom dependency-graph snapshot submission because GitHub reads
+  `uv.lock` natively, and updated every pinned GitHub Action.
+- Moved the workflow that copies `CHANGELOG.md` into pull-request
+  descriptions from `pull_request_target`, which GitHub's default policy for
+  public repositories now blocks, to `pull_request`. It writes only for
+  branches of this repository and renders the exact head's changelog; a pull
+  request from a fork keeps its description unchanged.
+
 ## 0.3.0 - 2026-09-23
 
 ### Changed

@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sys
+import tomllib
 from pathlib import Path, PurePosixPath
 
 from remote_ssh_mcp.machine import repository_venv_root
@@ -36,12 +37,14 @@ from .topology import unique_name
 
 
 def locked_wrapper_version() -> str:
-    """Return the exact ssh-wrapper version bound by the runtime lock."""
-    lock = (TOOL_ROOT / "requirements.txt").read_text(encoding="utf-8")
-    for line in lock.splitlines():
-        if line.startswith("ssh-wrapper=="):
-            return line.split("==", 1)[1].split()[0]
-    raise LiveFailure("the runtime lock does not pin ssh-wrapper")
+    """Return the exact ssh-wrapper version bound by the project lock."""
+    lock = tomllib.loads((TOOL_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    for package in lock.get("package", ()):
+        if package.get("name") == "ssh-wrapper" and isinstance(
+            version := package.get("version"), str
+        ):
+            return version
+    raise LiveFailure("the project lock does not pin ssh-wrapper")
 
 
 def known_host_name(host: str, port: int) -> str:
@@ -205,7 +208,7 @@ def prepare_host_server_repository(test_dir: Path) -> Path:
     repository = workspace / "remote_ssh_mcp"
     repository.mkdir(mode=0o700)
     (repository / "downloads").mkdir(mode=0o700)
-    for name in (".version", "remote-ssh-mcp", "remote-ssh-mcp.py", "requirements.txt"):
+    for name in (".version", "remote-ssh-mcp", "remote-ssh-mcp.py", "uv.lock"):
         shutil.copy2(TOOL_ROOT / name, repository / name)
     (repository / "remote_ssh_mcp").symlink_to(
         TOOL_ROOT / "remote_ssh_mcp", target_is_directory=True

@@ -19,14 +19,9 @@ IMAGE_ARTIFACTS := $(ARTIFACTS)/images
 # cannot be served from a stale cache.
 TOOLBOX_CONTEXT := containers/toolbox/Containerfile \
 	containers/toolbox/entrypoint.sh tools/container_payload.py
-TOOLBOX_KEY = $(shell cat $(TOOLBOX_CONTEXT) requirements-dev.txt \
-	| sha256sum | cut -c1-16)
+TOOLBOX_KEY = $(shell cat $(TOOLBOX_CONTEXT) tools/uv/requirements.txt \
+	pyproject.toml uv.lock | sha256sum | cut -c1-16)
 TOOLBOX_TAG = localhost/remote-ssh-mcp-toolbox:$(TOOLBOX_KEY)
-
-LOCK_CONTEXT := containers/toolbox/Containerfile \
-	containers/toolbox/entrypoint.sh tools/container_payload.py
-LOCK_KEY = $(shell cat $(LOCK_CONTEXT) | sha256sum | cut -c1-16)
-LOCK_TAG = localhost/remote-ssh-mcp-lock:$(LOCK_KEY)
 
 TARGET_CONTEXT := containers/live-target/Containerfile \
 	containers/live-target/install-base.sh \
@@ -35,7 +30,8 @@ TARGET_KEY = $(shell cat $(TARGET_CONTEXT) | sha256sum | cut -c1-16)
 TARGET_TAG = localhost/remote-ssh-mcp-live-target:$(TARGET_KEY)
 
 COMPATIBILITY_CONTEXT := containers/compatibility/Containerfile \
-	containers/toolbox/entrypoint.sh tools/container_payload.py
+	containers/toolbox/entrypoint.sh tools/container_payload.py \
+	tools/uv/requirements.txt
 COMPATIBILITY_KEY = $(shell cat $(COMPATIBILITY_CONTEXT) | sha256sum | cut -c1-16)
 COMPATIBILITY_TAG = localhost/remote-ssh-mcp-python313:$(COMPATIBILITY_KEY)
 
@@ -122,10 +118,8 @@ LIVE_TARGET_CONFINE = \
 	--log-driver=k8s-file \
 	--tmpfs=/tmp:rw,nosuid,nodev,size=512m,mode=1777
 
-# A full --upgrade hash refresh downloads artifacts for every supported wheel.
-# Keep that burst isolated and bounded without constraining ordinary checks to
-# the resolver's larger temporary workspace.
-LOCK_ONLINE = $(subst size=512m,size=4g,$(BOX_ONLINE))
+# Installing the locked graph needs a larger temporary workspace for the uv
+# cache and environment than ordinary offline checks.
 COMPATIBILITY_ONLINE = $(subst size=512m,size=4g,$(BOX_ONLINE))
 
 # Exactly this repository. The deterministic `remote_ssh_mcp/` archive prefix
@@ -153,10 +147,10 @@ BOX_RUN_ONLINE = @$(BOX_ARCHIVE) | $(PODMAN) run $(BOX_ONLINE) $(TOOLBOX_TAG)
 BOX_COLLECT = @mkdir -p $(ARTIFACTS); $(BOX_ARCHIVE) | \
 	$(PODMAN) run $(BOX_CONFINE) --env BOX_EXPORT="$(BOX_EXPORT)" $(TOOLBOX_TAG)
 
-.PHONY: images toolbox-image lock-image live-target-image compatibility-image \
-	image-key image-save image-save-toolbox image-save-resolver image-save-target \
+.PHONY: images toolbox-image live-target-image compatibility-image \
+	image-key image-save image-save-toolbox image-save-target \
 	image-save-compatibility \
-	image-load image-load-toolbox image-load-resolver image-load-target \
+	image-load image-load-toolbox image-load-target \
 	image-load-compatibility \
 	doctor clean-containers
 
@@ -171,15 +165,6 @@ toolbox-image:
 		$(BOX_ARCHIVE) | $(PODMAN) build --quiet --pull=missing \
 			--tag $(TOOLBOX_TAG) \
 			--target dev \
-			--file containers/toolbox/Containerfile - >/dev/null; \
-	}
-
-lock-image:
-	@$(PODMAN) image exists $(LOCK_TAG) || { \
-		printf 'building %s\n' '$(LOCK_TAG)' >&2; \
-		$(BOX_ARCHIVE) | $(PODMAN) build --quiet --pull=missing \
-			--tag $(LOCK_TAG) \
-			--target lock \
 			--file containers/toolbox/Containerfile - >/dev/null; \
 	}
 
@@ -207,7 +192,6 @@ compatibility-image:
 image-key:
 	@printf '%s\n' \
 		'toolbox=$(TOOLBOX_KEY)' \
-		'resolver=$(LOCK_KEY)' \
 		'target=$(TARGET_KEY)' \
 		'compatibility=$(COMPATIBILITY_KEY)'
 
@@ -234,14 +218,10 @@ define load_image
 	}
 endef
 
-image-save: image-save-toolbox image-save-resolver image-save-target \
-	image-save-compatibility
+image-save: image-save-toolbox image-save-target image-save-compatibility
 
 image-save-toolbox: toolbox-image
 	$(call save_image,$(IMAGE_ARTIFACTS)/toolbox.tar,$(TOOLBOX_TAG))
-
-image-save-resolver: lock-image
-	$(call save_image,$(IMAGE_ARTIFACTS)/resolver.tar,$(LOCK_TAG))
 
 image-save-target: live-target-image
 	$(call save_image,$(IMAGE_ARTIFACTS)/live-target.tar,$(TARGET_TAG))
@@ -249,14 +229,10 @@ image-save-target: live-target-image
 image-save-compatibility: compatibility-image
 	$(call save_image,$(IMAGE_ARTIFACTS)/compatibility.tar,$(COMPATIBILITY_TAG))
 
-image-load: image-load-toolbox image-load-resolver image-load-target \
-	image-load-compatibility
+image-load: image-load-toolbox image-load-target image-load-compatibility
 
 image-load-toolbox:
 	$(call load_image,$(IMAGE_ARTIFACTS)/toolbox.tar,$(TOOLBOX_TAG))
-
-image-load-resolver:
-	$(call load_image,$(IMAGE_ARTIFACTS)/resolver.tar,$(LOCK_TAG))
 
 image-load-target:
 	$(call load_image,$(IMAGE_ARTIFACTS)/live-target.tar,$(TARGET_TAG))
@@ -285,7 +261,6 @@ doctor:
 		"podman   $$($(PODMAN) version --format '{{.Client.Version}}')" \
 		'rootless yes' \
 		'toolbox  $(TOOLBOX_TAG)' \
-		'resolver $(LOCK_TAG)' \
 		'target   $(TARGET_TAG)' \
 		'python313 $(COMPATIBILITY_TAG)'
 

@@ -74,7 +74,7 @@ def isolated_launcher(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     )
     fake_entry_point = tmp_path / "fake-entry-point"
     write_executable(fake_entry_point, FAKE_ENTRY_POINT)
-    (tool / "requirements.txt").write_text("dependency==1\n", encoding="utf-8")
+    (tool / "uv.lock").write_text("# lock 1\n", encoding="utf-8")
     (tool / ".version").write_text(f"{__version__}\n", encoding="utf-8")
     write_executable(fake_bin / "python3", FORBIDDEN_SYSTEM_PYTHON)
 
@@ -112,9 +112,7 @@ def install_fake_runtime(tool: Path) -> None:
     runtime = runtime_dir(tool)
     (runtime / "bin").mkdir(parents=True)
     write_executable(runtime / "bin/python", FAKE_RUNTIME_PYTHON)
-    (runtime / ".requirements.txt").write_bytes(
-        (tool / "requirements.txt").read_bytes()
-    )
+    (runtime / ".uv.lock").write_bytes((tool / "uv.lock").read_bytes())
     (runtime / ".version").write_bytes((tool / ".version").read_bytes())
 
 
@@ -168,10 +166,10 @@ def test_launcher_requires_explicit_runtime_and_forwards_arguments(
 def test_launcher_rejects_stale_runtime_without_modifying_it(tmp_path: Path) -> None:
     launcher, tool, environment = isolated_launcher(tmp_path)
     install_fake_runtime(tool)
-    marker = runtime_dir(tool) / ".requirements.txt"
+    marker = runtime_dir(tool) / ".uv.lock"
     old_marker = marker.read_bytes()
 
-    (tool / "requirements.txt").write_text("dependency==2\n", encoding="utf-8")
+    (tool / "uv.lock").write_text("# lock 2\n", encoding="utf-8")
     failed = run_launcher(launcher, tmp_path, environment)
     assert failed.returncode != 0
     assert "Runtime environment is stale" in failed.stderr
@@ -179,7 +177,7 @@ def test_launcher_rejects_stale_runtime_without_modifying_it(tmp_path: Path) -> 
     assert marker.read_bytes() == old_marker
     assert not (tmp_path / "python.log").exists()
 
-    marker.write_bytes((tool / "requirements.txt").read_bytes())
+    marker.write_bytes((tool / "uv.lock").read_bytes())
     current = run_launcher(launcher, tmp_path, environment)
     assert current.returncode == 0, current.stderr
 
@@ -214,7 +212,7 @@ def test_launcher_rejects_an_invalid_runtime_without_repairing_it(
     assert failed.returncode != 0
     assert "Runtime environment is invalid" in failed.stderr
     assert "run: make runtime-venv" in failed.stderr
-    assert (runtime_dir(tool) / ".requirements.txt").is_file()
+    assert (runtime_dir(tool) / ".uv.lock").is_file()
     assert not (tmp_path / "python.log").exists()
 
 
@@ -235,9 +233,7 @@ def test_public_launcher_help_works_from_unrelated_directory(tmp_path: Path) -> 
     assert "--connect-timeout" in completed.stdout
     assert "--target" not in completed.stdout
     runtime = runtime_dir(source)
-    assert (runtime / ".requirements.txt").read_bytes() == (
-        source / "requirements.txt"
-    ).read_bytes()
+    assert (runtime / ".uv.lock").read_bytes() == (source / "uv.lock").read_bytes()
     assert (runtime / ".version").read_bytes() == (source / ".version").read_bytes()
 
     pip_probe = subprocess.run(
@@ -294,7 +290,7 @@ def test_launcher_probe_binds_ssh_wrapper_to_the_runtime_lock(tmp_path: Path) ->
     assert match is not None
     probe = match.group(1)
     assert 'version("ssh-wrapper") == "' not in probe
-    lock = (source / "requirements.txt").read_text(encoding="utf-8")
+    lock = (source / "uv.lock").read_text(encoding="utf-8")
 
     def run_probe(lock_path: Path) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -304,14 +300,18 @@ def test_launcher_probe_binds_ssh_wrapper_to_the_runtime_lock(tmp_path: Path) ->
             check=False,
         )
 
-    accepted = run_probe(source / "requirements.txt")
+    accepted = run_probe(source / "uv.lock")
     assert accepted.returncode == 0, accepted.stderr
 
-    stale = tmp_path / "requirements.txt"
-    stale.write_text(
-        re.sub(r"^ssh-wrapper==\S+", "ssh-wrapper==0.0.0", lock, flags=re.MULTILINE),
-        encoding="utf-8",
+    stale = tmp_path / "uv.lock"
+    stale_lock, count = re.subn(
+        r'^(name = "ssh-wrapper"\nversion = )"[^"]+"$',
+        r'\1"0.0.0"',
+        lock,
+        flags=re.MULTILINE,
     )
+    assert count == 1
+    stale.write_text(stale_lock, encoding="utf-8")
     rejected = run_probe(stale)
     assert rejected.returncode != 0
 
@@ -322,7 +322,7 @@ def test_shared_checkout_selects_only_this_machine_and_keeps_legacy_env(
     launcher, tool, environment = isolated_launcher(tmp_path)
     install_fake_runtime(tool)
     first = runtime_dir(tool)
-    original_lock = (first / ".requirements.txt").read_bytes()
+    original_lock = (first / ".uv.lock").read_bytes()
     legacy = tool / "venv-runtime/bin/python"
     legacy.parent.mkdir(parents=True)
     write_executable(legacy, FORBIDDEN_SYSTEM_PYTHON)
@@ -339,7 +339,7 @@ def test_shared_checkout_selects_only_this_machine_and_keeps_legacy_env(
 
     set_machine_id(tmp_path, FIRST_MACHINE_ID)
     assert run_launcher(launcher, tmp_path, environment).returncode == 0
-    assert (first / ".requirements.txt").read_bytes() == original_lock
+    assert (first / ".uv.lock").read_bytes() == original_lock
     assert (second / "bin/python").is_file()
     assert legacy.read_text(encoding="utf-8") == FORBIDDEN_SYSTEM_PYTHON
     assert not (tmp_path / "python.log").exists()
@@ -355,7 +355,7 @@ def run_make(tool: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-ROLES = ("RUNTIME", "DEV", "LINT", "STANDALONE", "DOCS")
+ROLES = ("RUNTIME", "DEV", "LINT", "STANDALONE", "DOCS", "UV")
 
 
 def test_make_and_launcher_share_environment_paths_and_fail_closed(
