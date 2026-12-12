@@ -39,9 +39,10 @@ tree. The SSH runtime library is the exact published
 - `tools/*standalone*.py` owns native Linux executable build, provenance,
   validation, and smoke behavior. `tools/checksums.py` owns its release
   inventory.
-- `.github/scripts/` owns exact dependency and license audits and
-  release-version policy. `.github/workflows/` contains the active CI,
-  documentation Pages, and release workflows for this repository.
+- `.github/scripts/` owns exact dependency and license audits,
+  changelog-to-PR rendering, and release-version policy. `.github/workflows/`
+  contains the active CI, documentation Pages, PR metadata, and release
+  workflows for this repository.
 - `doc/maintenance/` records the implemented CI, dependency, development,
   compatibility, security, and release contracts.
 
@@ -92,10 +93,13 @@ tree. The SSH runtime library is the exact published
 - Every external workflow action is pinned to one full commit SHA. Default
   workflow permission is read-only; write permission belongs only to the
   smallest trusted job that requires it.
-- No workflow uses `pull_request_target` or `workflow_run`, and no job
-  receives `pull-requests: write`: either bridge would run repository code
-  with a token that untrusted contributors must not reach. The author writes
-  each pull-request description; no automation edits it.
+- No workflow uses `pull_request_target`. The PR metadata workflow runs on
+  `pull_request` and writes only for branches of this repository, so its
+  `pull-requests: write` token never reaches fork code and a fork's body
+  stays unchanged. It builds one marker-delimited body section from the exact
+  head's bounded `CHANGELOG.md`, rechecks update races, and is the only job
+  with `pull-requests: write`. A populated `## Unreleased` section is rendered
+  without requiring a version change.
 - Release automation decides from exact external publication state. A complete
   release for the current version is checked against its immutable tagged
   source and skips reusable release CI and publication even after `main` and

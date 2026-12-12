@@ -35,11 +35,11 @@ SSH transport library have their own changelog.
 - Added one always-reporting `CI result` job for branch protection, removed
   the custom dependency-graph snapshot submission because GitHub reads
   `uv.lock` natively, and updated every pinned GitHub Action.
-- Removed the `pull_request_target` workflow that copied `CHANGELOG.md` into
-  pull-request descriptions, which GitHub's default policy for public
-  repositories now blocks. No workflow uses `pull_request_target` or
-  `workflow_run` or receives `pull-requests: write`; authors write
-  pull-request descriptions themselves.
+- Moved the workflow that copies `CHANGELOG.md` into pull-request
+  descriptions from `pull_request_target`, which GitHub's default policy for
+  public repositories now blocks, to `pull_request`. It writes only for
+  branches of this repository and renders the exact head's changelog; a pull
+  request from a fork keeps its description unchanged.
 
 ## 0.3.0 - 2026-09-23
 

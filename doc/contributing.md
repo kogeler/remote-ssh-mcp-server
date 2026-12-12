@@ -126,9 +126,13 @@ Add release-worthy changes to the existing `## Unreleased` section in
 pull request: multiple changes and multiple merged pull requests may
 accumulate before a maintainer deliberately prepares a release.
 
-Write the pull-request description yourself: summarize the change, list the
-`CHANGELOG.md` entries it adds, and describe how it was tested. No workflow
-edits pull-request descriptions.
+For a branch of this repository, changing `CHANGELOG.md` triggers the
+dedicated PR metadata workflow. It copies the newest populated level-two
+section—normally `## Unreleased`, even when `.version` did not change—into a
+marker-delimited block in the pull-request body while preserving all manual
+text. Do not edit or duplicate the marker lines; edit the changelog source or
+write outside the managed block. A pull request from a fork keeps its body
+unchanged, so describe its changelog entries by hand.
 
 Only deliberate release preparation advances `.version`: move the accumulated
 notes into one matching dated `CHANGELOG.md` section, retain the empty

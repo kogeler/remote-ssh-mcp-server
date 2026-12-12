@@ -279,26 +279,64 @@ def test_ci_reports_one_required_result_and_a_base_relative_audit() -> None:
                 assert options.get("cache") != "pip", path.name
 
 
-def test_no_workflow_bridges_pull_requests_to_a_write_token() -> None:
-    workflows = sorted((ROOT / ".github/workflows").glob("*.yml"))
-    assert workflows
-    for path in workflows:
-        document = _workflow_document(path.name)
+def test_pr_body_is_a_same_repository_metadata_write_boundary() -> None:
+    workflow_directory = ROOT / ".github/workflows"
+    documents = {
+        path.name: _workflow_document(path.name)
+        for path in sorted(workflow_directory.glob("*.yml"))
+    }
+    for name, document in documents.items():
         triggers = document.get("on")
-        if isinstance(triggers, str):
-            events = {triggers}
-        else:
-            assert isinstance(triggers, (dict, list))
-            events = set(triggers)
-        assert not events & {"pull_request_target", "workflow_run"}, path.name
+        assert isinstance(triggers, dict), name
+        assert "pull_request_target" not in triggers, name
 
+    write_boundaries: list[tuple[str, dict[str, object]]] = []
+    for name, document in documents.items():
         jobs = document.get("jobs")
         assert isinstance(jobs, dict)
         for job in jobs.values():
             assert isinstance(job, dict)
             permissions = job.get("permissions", {})
-            assert isinstance(permissions, dict), path.name
-            assert permissions.get("pull-requests") != "write", path.name
+            assert isinstance(permissions, dict)
+            if permissions.get("pull-requests") == "write":
+                write_boundaries.append((name, job))
+    assert len(write_boundaries) == 1
+    name, job = write_boundaries[0]
+    assert name == "pr-body.yml"
+
+    workflow = documents[name]
+    triggers = workflow["on"]
+    assert isinstance(triggers, dict)
+    assert set(triggers) == {"pull_request"}
+    assert triggers["pull_request"]["branches"] == ["main"]
+    assert triggers["pull_request"]["paths"] == ["CHANGELOG.md"]
+    assert workflow["permissions"] == {"contents": "read"}
+    assert list(workflow["jobs"].values()) == [job]
+    assert job["if"] == (
+        "github.event.pull_request.head.repo.full_name == github.repository"
+    )
+    assert job["permissions"] == {"contents": "read", "pull-requests": "write"}
+
+    checkouts = [
+        step.get("with")
+        for step in _workflow_steps(workflow)
+        if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    assert checkouts == [
+        {
+            "ref": "${{ github.event.pull_request.head.sha }}",
+            "persist-credentials": "false",
+        }
+    ]
+
+    text = (workflow_directory / name).read_text(encoding="utf-8")
+    assert "python .github/scripts/pr_body.py" in text
+    assert "--changelog CHANGELOG.md" in text
+    assert text.count("github.rest.pulls.get") == 2
+    assert text.count("github.rest.pulls.update") == 1
+    assert "currentBody !== previous" in text
+    for forbidden in ("contents: write", "pip install", "secrets.", "git fetch"):
+        assert forbidden not in text
 
 
 def test_pages_builds_prs_but_deploys_only_trusted_main() -> None:

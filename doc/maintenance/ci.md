@@ -56,10 +56,14 @@ skips both reusable release CI and publication, even when `main` and
 `Unreleased` have advanced. A new or recoverable draft release alone runs
 those jobs.
 
-No workflow uses `pull_request_target` or `workflow_run`, and no job receives
-`pull-requests: write`. Either bridge would run repository code with a token
-that untrusted contributors must not reach, and GitHub's default policy for
-public repositories now blocks `pull_request_target` outright. Pull-request
-code therefore only ever runs under the read-only `pull_request` token. The
-author writes each pull-request description, including the relevant
-`CHANGELOG.md` entries; no automation edits it.
+A separate PR metadata workflow runs on `pull_request` only when a pull
+request changes `CHANGELOG.md`, and only for branches of this repository. A
+fork never receives its `pull-requests: write` token, and a fork's body stays
+unchanged. The workflow checks out the exact head, renders its bounded
+changelog, and updates only one marker-delimited section of the pull-request
+body. Manual text outside that section is preserved. A populated `Unreleased`
+section is copied without requiring a version change. The workflow re-reads
+the body immediately before writing and refuses to overwrite a concurrent
+edit. It is the only job granted `pull-requests: write`. No workflow uses
+`pull_request_target`, which GitHub's default policy blocks in public
+repositories.
